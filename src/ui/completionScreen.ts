@@ -59,7 +59,7 @@ const CSS = `
   display:block;width:auto;height:auto;
   max-width:200px;max-height:64px;margin:0 auto 16px;
 }
-.cs-badge{margin:0 0 12px;line-height:0}
+.cs-badge{margin:0 auto 12px;line-height:0;width:110px;height:110px;filter:drop-shadow(0 6px 12px rgba(31,95,191,0.25));}
 .cs-card h2{margin:0 0 10px;font-size:24px;line-height:1.25;color:${BLUE}}
 .cs-card p{margin:0 0 14px;color:#3d4655}
 .cs-card p:last-child{margin-bottom:0;color:${BLUE};font-weight:600}
@@ -92,57 +92,46 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** Statisches Inline-SVG: Schleife in Blau/Rot, Medaille in Orange. */
+/** Modernisiertes, detailreiches Abzeichen-SVG mit glänzender Medaille und Stern. */
 function badgeSvg(): string {
   return (
-    '<svg width="110" height="140" viewBox="0 0 120 150" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-    `<polygon points="45,8 60,40 75,8 88,8 66,48 54,48 32,8" fill="${RED}"/>` +
-    `<polygon points="32,8 45,8 60,40 54,48" fill="${BLUE}"/>` +
-    `<circle cx="60" cy="86" r="42" fill="${ORANGE}"/>` +
-    '<circle cx="60" cy="86" r="33" fill="#fff"/>' +
-    `<polygon points="60,64 66.5,80 84,81 70.5,92 75.5,109 60,99 44.5,109 49.5,92 36,81 53.5,80" fill="${BLUE}"/>` +
+    '<svg width="110" height="110" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    // Äußerer feiner Glanzring
+    `<circle cx="60" cy="60" r="56" fill="none" stroke="${ORANGE}" stroke-width="2" opacity="0.4"/>` +
+    // Haupt-Medaille mit Farbverlauf-Effekt durch Mehrfachschichten
+    `<circle cx="60" cy="60" r="50" fill="${ORANGE}"/>` +
+    `<circle cx="60" cy="60" r="44" fill="#ff8c26"/>` +
+    `<circle cx="60" cy="60" r="38" fill="#ffffff" opacity="0.15"/>` +
+    // Innerer weißer Kreis als Basis für das Emblem
+    `<circle cx="60" cy="60" r="32" fill="#ffffff"/>` +
+    // Glänzender Stern im Zentrum
+    `<polygon points="60,38 65.5,50 78.5,52 69,61 71.5,74 60,67.5 48.5,74 51,61 41.5,52 54.5,50" fill="${BLUE}"/>` +
+    // Kleinerer Highlight-Stern
+    `<polygon points="60,43 63.5,51 72,52.2 65.8,58.3 67.3,66.8 60,62.8 52.7,66.8 54.2,58.3 48,52.2 56.5,51" fill="${RED}" opacity="0.85"/>` +
     '</svg>'
   );
 }
 
-/** "A", "A und B", "A, B und C" */
-function joinNames(names: string[]): string {
-  if (names.length <= 1) return names.join('');
-  return names.slice(0, -1).join(', ') + ' und ' + names[names.length - 1];
-}
-
-/**
- * Abschluss-UI: ein kleines Hinweisband mit „Tour beenden“-Button und eine
- * Vollbild-Zusammenfassung, die sich beim Tippen öffnet.
- *
- * Die Buttons verdrahten sich selbst: „Tour beenden“ öffnet die Zusammenfassung
- * mit den Namen aus `getVisitedNames` (erst beim Klick gelesen, also immer
- * aktuell), „Schließen“ blendet sie wieder aus.
- *
- * @param getVisitedNames liefert die bisher besuchten Stationen in Reihenfolge
- */
 export function createCompletionScreen(
-  getVisitedNames: () => string[],
   options: { logoUrl?: string } = {}
 ): CompletionScreen {
   injectStyles();
 
-  const { logoUrl = '/htl-rennweg-logo.png' } = options;
+  const { logoUrl = '/htl_logo.png' } = options;
 
   // ---------------------------------------------------------------------------
-  // Hinweisband (nicht blockierend, nur der Button nimmt Taps an)
+  // Hinweisband
   // ---------------------------------------------------------------------------
   const banner = el('div', 'cs-banner');
   const pill = el('div', 'cs-pill');
-  const finishBtn = el('button', 'cs-finish', 'Tour beenden');
+  const finishBtn = el('button', 'cs-finish', 'Erlebnis beenden');
   finishBtn.type = 'button';
-  // Taps auf die UI dürfen keine AR-„select“-Events auslösen
   finishBtn.addEventListener('beforexrselect', (e) => e.preventDefault());
-  pill.append(el('span', undefined, 'Tour abgeschlossen!'), finishBtn);
+  pill.append(el('span', undefined, 'Katze entdeckt!'), finishBtn);
   banner.appendChild(pill);
 
   // ---------------------------------------------------------------------------
-  // Zusammenfassung (Vollbild, schließbar)
+  // Zusammenfassung (Vollbild)
   // ---------------------------------------------------------------------------
   const summary = el('div', 'cs-root');
   summary.setAttribute('role', 'dialog');
@@ -166,50 +155,37 @@ export function createCompletionScreen(
   logo.alt = 'Logo der HTL Rennweg';
   logo.onerror = () => { logo.hidden = true; };
 
-  // Nur statisches, vertrauenswürdiges Markup (nie Stationsnamen in innerHTML)
   const badge = el('div', 'cs-badge');
   badge.innerHTML = badgeSvg();
 
-  const heading = el('h2', undefined, 'Tour abgeschlossen!');
+  const heading = el('h2', undefined, 'Großartig!');
   heading.id = 'cs-title';
 
   const sub = el(
     'p',
     undefined,
-    'Du hast alle Stationen gefunden und dir dein Abzeichen verdient.'
+    'Du hast die virtuelle Katze erfolgreich in deiner Umgebung platziert und dir dein Abzeichen verdient.'
   );
 
-  const visited = el('p');
   const thanks = el('p', undefined, 'Danke für deinen Besuch an der HTL Rennweg!');
 
   const doneBtn = el('button', 'cs-done', 'Schließen');
   doneBtn.type = 'button';
   doneBtn.addEventListener('beforexrselect', (e) => e.preventDefault());
 
-  card.append(logo, badge, heading, sub, visited, thanks, doneBtn);
+  card.append(logo, badge, heading, sub, thanks, doneBtn);
   main.appendChild(card);
   summary.append(bar, stripe, main);
 
   const host = el('div');
   host.append(banner, summary);
 
-  // ---------------------------------------------------------------------------
-  // Öffentliche API (in Variable, damit die Button-Handler sie aufrufen können)
-  // ---------------------------------------------------------------------------
   const api: CompletionScreen = {
     element: host,
     showBanner() {
       banner.style.display = 'block';
     },
-    showSummary(visitedStationNames: string[]) {
-      // Namen nur per textContent (keine HTML-Injection)
-      const n = visitedStationNames.length;
-      visited.textContent =
-        n === 0
-          ? ''
-          : 'Besucht ' + (n === 1 ? 'hast du die Station ' : 'hast du ' + n + ' Stationen: ') +
-            joinNames(visitedStationNames) + '.';
-      visited.hidden = n === 0;
+    showSummary() {
       summary.style.display = 'flex';
     },
     hideSummary() {
@@ -221,7 +197,7 @@ export function createCompletionScreen(
     }
   };
 
-  finishBtn.addEventListener('click', () => api.showSummary(getVisitedNames()));
+  finishBtn.addEventListener('click', () => api.showSummary());
   closeBtn.addEventListener('click', () => api.hideSummary());
   doneBtn.addEventListener('click', () => api.hideSummary());
 

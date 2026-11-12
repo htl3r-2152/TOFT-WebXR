@@ -27,7 +27,7 @@ const CSS = `
 .ws-stripe i:nth-child(2){background:${BLUE}}
 .ws-stripe i:nth-child(3){background:${RED}}
 
-/* Inhalt, zentriert (margin:auto zentriert und scrollt trotzdem sauber) */
+/* Inhalt, zentriert */
 .ws-main{
   flex:1;display:flex;padding:20px 16px;box-sizing:border-box;
 }
@@ -90,18 +90,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
- * Willkommensscreen vor der Session (Vollbild-App-Screen): erklärt die Tour
- * und enthält den Start-Button (ARButton, WebXR auf Android).
- * Wird sofort an document.body angehängt; über hide() nach dem Start ausblenden.
+ * Willkommensscreen vor der Session (Vollbild-App-Screen): erklärt das AR-Erlebnis
+ * mit einer einzelnen Katze und enthält den Start-Button (ARButton, WebXR auf Android).
  */
 export function createWelcomeScreen(
-  stationCount: number,
   options: { title?: string; logoUrl?: string } = {}
 ): WelcomeScreen {
   injectStyles();
 
   const {
-      title = 'Entdecke unsere Schule in AR',
+      title = 'Entdecke die AR-Katze',
       logoUrl = '/htl_logo.png'
     } = options;
 
@@ -127,22 +125,22 @@ export function createWelcomeScreen(
   const intro = el(
     'p',
     undefined,
-    'Eine AR-Tour direkt im Browser, ohne Installation. Die Handykamera zeigt ' +
-      'die Umgebung, und an den Stationen erscheinen virtuelle Guides.'
+    'Ein AR-Erlebnis direkt im Browser, ohne Installation. Die Handykamera zeigt ' +
+      'die Umgebung, und eine virtuelle Katze erscheint vor dir.'
   );
 
   const howTo = el(
     'p',
     undefined,
-    'Tippe auf „Tour starten“ und erlaube den Kamerazugriff. Richte die Kamera ' +
-      'auf den QR-Code einer Station, bis der Guide erscheint. Geh um ihn herum, ' +
-      'er schaut dich dabei immer an.'
+    'Tippe auf den Start-Button und erlaube den Kamerazugriff. Richte die Kamera ' +
+      'auf den QR-Code, bis die Katze erscheint. Geh um sie herum, ' +
+      'sie schaut dich dabei immer an.'
   );
 
   const unsupported = el(
     'p',
     'ws-note',
-    'Dieses Gerät unterstützt keine AR-Tour. Bitte verwende ein Android-Gerät mit Chrome.'
+    'Dieses Gerät unterstützt kein AR. Bitte verwende ein Android-Gerät mit Chrome.'
   );
   unsupported.hidden = true;
 
@@ -160,7 +158,7 @@ export function createWelcomeScreen(
   // Leerer Slot; der Aufrufer hängt hier den Start-Button ein
   const startSlot = el('div', 'ws-slot');
 
-    card.append(logo, h1, intro, howTo, unsupported, startSlot);
+  card.append(logo, h1, intro, howTo, unsupported, startSlot);
   main.appendChild(card);
 
   const foot = el('footer', 'ws-foot', 'Tag der Offenen Tür · Android mit Chrome');
