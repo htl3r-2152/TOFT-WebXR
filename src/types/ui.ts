@@ -1,22 +1,19 @@
-/** Pre-session welcome card with the start control. */
+/** Fullscreen welcome screen shown before a tour session starts. */
 export interface WelcomeScreen {
-  /** Root element, appended to document.body by the factory */
+  /** Root element (already attached to document.body by the factory). */
   element: HTMLElement;
-  /** Put the platform's start button (ARButton or our own) into the card */
-  mountStartButton(button: HTMLElement): void;
   show(): void;
   hide(): void;
+  /** Mounts the start button (ARButton or our own) into the welcome card. */
+  mountStartButton(button: HTMLElement): void;
 }
 
-/** Tour-complete banner and summary overlay. */
+/** Completion banner plus fullscreen summary shown when the tour is done. */
 export interface CompletionScreen {
-  /** Root element, appended to the overlay */
+  /** Host element; the caller appends it to the overlay root. */
   element: HTMLElement;
-  /** Small non-blocking banner with a "Finish tour" button */
   showBanner(): void;
-  /** Full summary listing the visited stations in order */
-  showSummary(visitedNames: string[]): void;
+  showSummary(): void;
   hideSummary(): void;
-  /** Hide banner and summary (used on reset) */
   hideAll(): void;
 }

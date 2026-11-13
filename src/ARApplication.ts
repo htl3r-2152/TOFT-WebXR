@@ -182,7 +182,8 @@ export class ARApplication {
       this.createStation(origin);
     }
 
-    this.welcomeScreen = createWelcomeScreen(this.stations.size);
+    // The welcome screen takes an optional options object ({ title?, logoUrl? }).
+    this.welcomeScreen = createWelcomeScreen();
 
     if (this.mode === 'xr') {
       this.xrCamera = new XRCameraSource(this.renderer);
@@ -415,8 +416,9 @@ export class ARApplication {
 
     document.body.appendChild(this.overlayRoot);
 
-    // The screen wires its own buttons; the getter is read at click time
-    this.completionScreen = createCompletionScreen(() => this.visitedOrder);
+    // The screen wires its own buttons. It takes an optional options object
+    // ({ logoUrl? }) and no longer needs the visited-stations getter.
+    this.completionScreen = createCompletionScreen();
     this.overlayRoot.appendChild(this.completionScreen.element);
   }
 
