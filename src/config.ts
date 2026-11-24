@@ -11,5 +11,5 @@
  * - feet at y = 0 (the avatar is placed so it stands on the anchor);
  * - real-world meters.
  */
-export const GUIDE_MODEL_URL = '/models/nathan.glb';
+export const GUIDE_MODEL_URL = `${import.meta.env.BASE_URL}models/nathan.glb`;
 export const GUIDE_HEAD_HEIGHT_M = 0.43;
