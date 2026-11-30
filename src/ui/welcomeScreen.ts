@@ -155,17 +155,23 @@ export function createWelcomeScreen(
       .catch(() => { unsupported.hidden = false; });
   }
 
+  // Permission prompt for camera and motion sensors
+  const permissionPrompt = el(
+    'div',
+    undefined,
+    'This app needs access to your camera and motion sensors to provide an immersive experience.\n' +
+    'Your privacy is important to us. We only use these permissions for the AR experience.'
+  );
+  permissionPrompt.id = 'permission-prompt';
+  permissionPrompt.style.display = 'none'; // Hidden by default
+  permissionPrompt.style.cssText = `\n    background: rgba(0, 0, 0, 0.8);\n    color: white;\n    z-index: 200;\n    text-align: center;\n    padding: 20px;\n    border-radius: 16px;\n    max-width: 400px;\n    margin: 20px auto;\n    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);\n  `;
+
   // Leerer Slot; der Aufrufer hängt hier den Start-Button ein
   const startSlot = el('div', 'ws-slot');
 
-  card.append(logo, h1, intro, howTo, unsupported, startSlot);
+  card.append(logo, h1, intro, howTo, unsupported, permissionPrompt, startSlot);
   main.appendChild(card);
-
-  const foot = el('footer', 'ws-foot', 'Tag der Offenen Tür · Android mit Chrome');
-
-  root.append(stripe, main, foot);
-  document.body.appendChild(root);
-
+  
   return {
     element: root,
     show() {

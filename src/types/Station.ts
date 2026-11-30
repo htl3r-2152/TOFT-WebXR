@@ -26,4 +26,7 @@ export interface Station {
   qrSamples: THREE.Matrix4[];
   /** True once the station was found (XR: final; video: still re-posed on every detection) */
   locked: boolean;
+
+  /** Visual cue indicator for when camera strays from station */
+  cueIndicator?: THREE.Mesh;
 }
