@@ -11,6 +11,13 @@ import type { CameraFrame, CameraSource } from "@/types";
  */
 export class VideoCameraSource implements CameraSource {
   /**
+   * Frames are drawn already shrunk to at most this width. Reading the full
+   * 1080p/4K frame with getImageData every scan stalled the main thread.
+   * Projection data is dimensionless, so pose estimation works at any size.
+   */
+  maxWidthPx = 960;
+
+  /**
    * Assumed field of view along the sensor's LONG side, in radians
    * (~67 deg, typical phone main camera in landscape).
    */
@@ -85,8 +92,11 @@ export class VideoCameraSource implements CameraSource {
   grab(): CameraFrame | null {
     if (!this.isReady()) return null;
 
-    const w = this.video.videoWidth;
-    const h = this.video.videoHeight;
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    const scale = Math.min(1, this.maxWidthPx / vw);
+    const w = Math.max(1, Math.round(vw * scale));
+    const h = Math.max(1, Math.round(vh * scale));
 
     // (Re)build canvas size and intrinsics when the frame size changes
     // (first frame, or the phone was rotated)
@@ -100,7 +110,7 @@ export class VideoCameraSource implements CameraSource {
       // projection matrix (what estimateQrPose expects):
       //   x/z = ndcX / P[0],  y/z = ndcY / P[5]
       // Horizontal FOV gives P[0]; square pixels give P[5] via the frame aspect.
-      const frameAspect = w / h;
+      const frameAspect = vw / vh;
       const invTanHalf = 1 / Math.tan(this.horizontalFovRad / 2);
       this.projection[0] = invTanHalf;
       this.projection[5] = invTanHalf * frameAspect;
@@ -108,14 +118,12 @@ export class VideoCameraSource implements CameraSource {
       this.projection[9] = 0;
     }
 
-    this.ctx.drawImage(this.video, 0, 0, w, h);
+    // Downscale while drawing (much cheaper than reading the full frame)
+    this.ctx.drawImage(this.video, 0, 0, vw, vh, 0, 0, w, h);
     // getImageData returns a fresh ArrayBuffer-backed array every call, so the
     // caller can transfer it to the worker without affecting later frames.
-    const imageData = this.ctx.getImageData(0, 0, w, h);
-
-    // Force opaque alpha so the worker canvas doesn't zero the colors
-    const px = imageData.data;
-    for (let i = 3; i < px.length; i += 4) px[i] = 255;
+    // A video frame drawn onto a fresh canvas is always opaque: no alpha fix-up needed
+    const px = this.ctx.getImageData(0, 0, w, h).data;
 
     return {
       data: px,

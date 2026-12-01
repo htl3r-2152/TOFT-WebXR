@@ -47,6 +47,31 @@ export interface ARApplicationOptions {
 type PlatformMode = "xr" | "video";
 
 /**
+ * WebXR Anchors module ("anchors" feature, Chrome on Android). Declared locally
+ * and reached through a cast, so it works whether or not @types/webxr has it.
+ */
+interface XRAnchorLike {
+  readonly anchorSpace: XRSpace;
+  delete(): void;
+}
+interface XRFrameAnchorsApi {
+  createAnchor?: (pose: XRRigidTransform, space: XRSpace) => Promise<XRAnchorLike> | undefined;
+  trackedAnchors?: { has(anchor: XRAnchorLike): boolean };
+}
+
+/** Video mode: displayed (eased) anchor pose + the latest measured target. */
+interface VideoPoseState {
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  targetPos: THREE.Vector3;
+  targetQuat: THREE.Quaternion;
+  jump: THREE.Vector3 | null;
+  jumpCount: number;
+  /** performance.now() of the last accepted detection. */
+  seenMs: number;
+}
+
+/**
  * Per-frame data the worker reply needs to turn 2D corners into a 3D pose.
  * These are COPIES: XRFrame/XRView objects are only valid inside the frame
  * callback, but the worker answers asynchronously, later.
@@ -151,10 +176,17 @@ export class ARApplication {
   /** Stations the visitor moved on from: their guide is hidden. */
   private finishedIds = new Set<string>();
   /** Video mode: smoothed anchor pose per station + a pending big jump to confirm. */
-  private videoPoses = new Map<
-    string,
-    { pos: THREE.Vector3; quat: THREE.Quaternion; jump: THREE.Vector3 | null; jumpCount: number }
-  >();
+  private videoPoses = new Map<string, VideoPoseState>();
+  /** XR: real WebXR anchors per station. ARCore keeps correcting them as its map improves. */
+  private xrAnchors = new Map<string, XRAnchorLike>();
+  /** XR: anchor poses waiting to be created (createAnchor only works inside the frame callback). */
+  private pendingXrAnchors = new Map<string, THREE.Matrix4>();
+  /** XR: bumped whenever a station's anchor is replaced, so late createAnchor promises are dropped. */
+  private xrAnchorGen = new Map<string, number>();
+  /** XR: fresh measurements of already-locked codes, used to correct drift. */
+  private refineSamples = new Map<string, THREE.Matrix4[]>();
+  /** XR: stations shown on their first detection whose anchor is not placed yet. */
+  private unsettled = new Set<string>();
   /** Active 3D speech bubbles, keyed by station id. */
   private bubbles = new Map<string, SpeechBubble>();
 
@@ -198,6 +230,7 @@ export class ARApplication {
   private readonly tmpCue = new THREE.Vector3();
   private readonly tmpCueNdc = new THREE.Vector3();
   private readonly tmpViewInv = new THREE.Matrix4();
+  private readonly tmpAnchorMatrix = new THREE.Matrix4();
 
   /** Geometries shared by all spatial meshes of the same type. */
   private readonly geometryCache = new Map<string, THREE.BufferGeometry>();
@@ -205,20 +238,39 @@ export class ARApplication {
   // ---------------------------------------------------------------------------
   // Tuning
   // ---------------------------------------------------------------------------
-  private readonly qrScanIntervalMs = 200; // XR: scan ~5x per second
+  private readonly qrScanIntervalMs = 150; // XR: scan ~7x per second while searching/settling
   private readonly videoScanIntervalMs = 100; // video: scan faster for smoother tracking
-  private readonly qrMaxWidthPx = 640; // downscale frames to this width before decoding
-  private readonly qrStableSamples = 3; // consistent detections needed before locking (XR)
-  private readonly qrStableToleranceM = 0.05; // max jump between consecutive samples (XR)
+  /**
+   * Downscale frames to this width before decoding. Corner precision drives the
+   * depth estimate: at 640 px a 12 cm code 1 m away is only ~60 px wide, so one
+   * pixel of corner error is ~2 cm of depth. 960 is a good accuracy/speed trade.
+   */
+  private readonly qrMaxWidthPx = 960;
+  private readonly qrStableSamples = 3; // agreeing detections averaged before the XR anchor is placed
+  private readonly qrStableToleranceM = 0.04; // max distance of a sample from the first one (XR)
+  /**
+   * Max rotation of a sample from the first one (XR). jsQR corners give a noisy
+   * tilt, and in XR the guide stands on world-up anyway, so this is loose:
+   * a tight value kept resetting the count and made locking take ages.
+   */
+  private readonly qrStableToleranceRad = 0.5;
+  /** XR: once everything is locked, keep checking visible codes this often to correct drift. */
+  private readonly qrRefineIntervalMs = 500;
+  /** XR: re-anchor when a fresh averaged measurement disagrees by more than this... */
+  private readonly refineMoveM = 0.03;
+  private readonly refineRotRad = 0.15;
+  /** ...but only trust measurements taken this close to the code (far away = noisy depth). */
+  private readonly refineMaxDistM = 1.5;
   /** GL textures are bottom-up (flip in XR); canvas pixels are top-down (no flip on video). */
   private readonly flipCameraY = true;
   private readonly gazeFollowSpeed = 0.08; // how fast the guide tracks the visitor (0..1 per frame)
   private readonly maxHeadPitch = 0.5; // max head tilt up/down, radians (placeholder only)
   /**
    * Fallback guide scale when STATION_CONFIG has none for a station. The GLB is
-   * life-size (about 1.8 m): 0.5 gives a 0.9 m guide, 0.2 about 37 cm.
+   * life-size (about 1.8 m): 0.5 gives a 0.9 m guide, 0.25 about 45 cm, 0.2 about 37 cm.
+   * Now that the guide really stands ON the code, 0.5 looks huge next to a 12 cm code.
    */
-  private readonly defaultGuideScale = 0.5;
+  private readonly defaultGuideScale = 0.25;
 
   // Speech bubble tuning
   private readonly bubbleMinWidthM = 0.22; // bubble width range, real-world meters
@@ -230,15 +282,27 @@ export class ARApplication {
   private readonly bubbleSentencePauseMs = 420; // extra pause after . ! ? …
   private readonly bubbleMaxLines = 4; // longer entries are split into pages
   private readonly bubbleLastPageMs = 20000; // last page stays this long
-  /** Video mode: pose smoothing (0..1 per detection; lower = steadier, but slower to follow). */
-  private readonly videoPoseSmoothing = 0.3;
-  /** Video mode: moves bigger than this are treated as a misdetection... */
-  private readonly videoJumpM = 0.2;
-  private readonly videoJumpRad = 0.6;
+  /**
+   * Video mode: time constant (ms) of the per-frame easing toward the latest
+   * measured pose. Small = sticks tightly to the code, large = steadier but lags.
+   */
+  private readonly videoPoseTauMs = 70;
+  /**
+   * Video mode: a depth change bigger than this (absolute m, or fraction of the
+   * distance) or a rotation bigger than videoJumpRad is treated as a
+   * misdetection... Sideways motion is always accepted: in video mode the
+   * camera is the world, so simply turning the phone moves the code a lot.
+   */
+  private readonly videoJumpDepthM = 0.15;
+  private readonly videoJumpDepthFrac = 0.3;
+  private readonly videoJumpRad = 1.0;
   /** ...unless this many detections in a row agree on the new spot. */
-  private readonly videoJumpConfirm = 3;
-  /** Video mode: hide the guide and show the scan cue after this long without the code. */
-  private readonly markerLostMs = 1500;
+  private readonly videoJumpConfirm = 2;
+  /**
+   * Video mode: hide the guide after this long without the code. Without world
+   * tracking the guide is glued to the SCREEN in the meantime, so keep it short.
+   */
+  private readonly markerLostMs = 500;
   /** XR: show the scan cue after tracking has been lost this long. */
   private readonly trackingLostMs = 600;
 
@@ -308,6 +372,7 @@ export class ARApplication {
 
     if (this.mode === "xr") {
       this.xrCamera = new XRCameraSource(this.renderer);
+      this.xrCamera.maxWidthPx = this.qrMaxWidthPx;
       this.setupARButton();
     } else {
       this.videoCamera = new VideoCameraSource();
@@ -443,15 +508,16 @@ export class ARApplication {
       this.showDialogue(station, content?.dialogue ?? [`Willkommen bei ${station.origin.name}!`]);
     }
 
-    // XR: a locked station is final, ignore further detections.
-    // Video: keep going, the anchor must follow the code while it is visible.
-    if (station.locked && this.mode === "xr") return;
-
-    const scale = Math.min(1, this.qrMaxWidthPx / ctx.camWidth);
+    // Use the size the worker REALLY decoded at (it rounds), not a recomputed guess
+    const scaleX = result.processedWidth
+      ? result.processedWidth / ctx.camWidth
+      : Math.min(1, this.qrMaxWidthPx / ctx.camWidth);
+    const scaleY = result.processedHeight ? result.processedHeight / ctx.camHeight : scaleX;
 
     const pose = this.estimateQrPose(
       result.location,
-      scale,
+      scaleX,
+      scaleY,
       ctx.camWidth,
       ctx.camHeight,
       ctx.projectionMatrix,
@@ -459,6 +525,13 @@ export class ARApplication {
       station.origin.qrWidthM,
     );
     if (!pose) return;
+
+    // XR: a locked station is anchored; fresh measurements only correct drift.
+    // Video: keep going, the anchor must follow the code while it is visible.
+    if (station.locked && this.mode === "xr") {
+      this.refineXrStation(station, pose);
+      return;
+    }
 
     this.handleQrPose(station, pose);
   }
@@ -807,7 +880,9 @@ export class ARApplication {
    */
   private setupARButton(): void {
     this.sessionInit = {
-      optionalFeatures: ["dom-overlay", "camera-access"],
+      // anchors: ARCore keeps anchored content glued to the real world even
+      // when it corrects its map, which is what stops the guide from drifting
+      optionalFeatures: ["dom-overlay", "camera-access", "anchors"],
       domOverlay: { root: this.overlayRoot },
     };
 
@@ -997,9 +1072,34 @@ export class ARApplication {
       rig.hasModel = true;
       placeholder.visible = false;
       head.add(model);
+      this.warmUpModel(model);
     } catch (e) {
       console.warn("Guide model failed to load; keeping placeholder avatar:", url, e);
       this.setStatus("Guide model failed to load: " + url);
+    }
+  }
+
+  /**
+   * Compile the model's shaders and upload its textures NOW, while the welcome
+   * screen is up. Otherwise this all happens in the first frame the guide is
+   * visible, which is exactly the big freeze right after a code is scanned.
+   */
+  private warmUpModel(model: THREE.Object3D): void {
+    try {
+      model.traverse((o) => {
+        const mats = (o as THREE.Mesh).material;
+        if (!mats) return;
+        for (const m of Array.isArray(mats) ? mats : [mats]) {
+          for (const v of Object.values(m)) {
+            if (v instanceof THREE.Texture) this.renderer.initTexture(v);
+          }
+        }
+      });
+      // The anchor is hidden, so compile the model itself (it is visible
+      // locally), using the real scene's lights so the programs match.
+      this.renderer.compile(model, this.camera, this.scene);
+    } catch (e) {
+      console.warn("Guide warm-up failed (harmless, first frame may stutter)", e);
     }
   }
 
@@ -1107,6 +1207,7 @@ export class ARApplication {
     this.scanCueEl.style.display = "none";
     this.lastQrSeenMs.clear();
     this.videoPoses.clear();
+    this.clearXrAnchors();
     this.removeAllBubbles();
     this.seekingNext = false;
     this.finishedIds.clear();
@@ -1135,10 +1236,12 @@ export class ARApplication {
         // `frame` is only defined while an XR session is running
         if (frame) {
           this.updateTrackingState(frame);
+          this.updateXrAnchors(frame);
           this.updateQrScan(frame);
         }
       } else {
         this.updateQrScanVideo();
+        this.updateVideoAnchors(frameMs);
       }
       const scanCueShown = this.updateScanCue();
       this.updateAnimations(dt);
@@ -1219,10 +1322,20 @@ export class ARApplication {
     this.stations.forEach((s) => {
       if (!s.locked) return;
 
-      // 1. Stand upright: cancel the anchor's world rotation (the avatar is a
-      //    direct child of the anchor).
-      s.anchor.getWorldQuaternion(this.tmpAnchorQuat);
-      s.avatar.quaternion.copy(this.tmpAnchorQuat).invert();
+      // 1. Stand upright.
+      if (this.mode === "xr") {
+        // XR world space is gravity-aligned: cancel the anchor's world rotation
+        // (the avatar is a direct child of the anchor).
+        s.anchor.getWorldQuaternion(this.tmpAnchorQuat);
+        s.avatar.quaternion.copy(this.tmpAnchorQuat).invert();
+      } else {
+        // Video: the "world" is the phone camera, so world-up is SCREEN-up.
+        // Cancelling the anchor rotation would make the guide tilt with the
+        // phone and slide off the code. Stand on the code itself instead:
+        // flat code -> its normal (anchor +Y) is up; wall code -> the code's
+        // top edge direction is up and the face looks out of the wall.
+        s.avatar.rotation.set(s.origin.mount === "wall" ? -Math.PI / 2 : 0, 0, 0);
+      }
       s.avatar.updateMatrixWorld(true);
 
       // 2. Camera position in the avatar's local (upright) space
@@ -1257,14 +1370,16 @@ export class ARApplication {
     const refSpace = this.renderer.xr.getReferenceSpace();
     this.xrCamera?.beginFrame(frame, refSpace);
 
-    // XR locks are permanent: stop scanning once every station is found
+    // Once every station is found, keep scanning slower: seeing a code again
+    // lets refineXrStation correct any drift.
     let anyUnlocked = false;
     this.stations.forEach((s) => {
       if (!s.locked) anyUnlocked = true;
     });
-    if (!anyUnlocked) return;
+    const interval =
+      anyUnlocked || this.unsettled.size > 0 ? this.qrScanIntervalMs : this.qrRefineIntervalMs;
 
-    this.scanFromSource(this.xrCamera, this.qrScanIntervalMs, this.flipCameraY);
+    this.scanFromSource(this.xrCamera, interval, this.flipCameraY);
   }
 
   private updateQrScanVideo(): void {
@@ -1339,12 +1454,13 @@ export class ARApplication {
    * the anchor's world pose.
    *
    * @param loc   corner positions in the (downscaled) image the worker decoded
-   * @param scale downscale factor applied before decoding (1 = full size)
+   * @param scaleX downscale factor applied before decoding (1 = full size), per axis
    * @param sizeM physical side length of the printed code, in meters
    */
   private estimateQrPose(
     loc: QrLocation,
-    scale: number,
+    scaleX: number,
+    scaleY: number,
     imgW: number,
     imgH: number,
     projection: ArrayLike<number>,
@@ -1357,8 +1473,8 @@ export class ARApplication {
     // Pixel (downscaled image) -> normalized camera-plane coords (x/z, y/z),
     // using the camera intrinsics encoded in the projection matrix.
     const toNorm = (pt: { x: number; y: number }): [number, number] => {
-      const px = pt.x / scale; // back to full-resolution pixels
-      const py = pt.y / scale;
+      const px = pt.x / scaleX; // back to full-resolution pixels
+      const py = pt.y / scaleY;
       const ndcX = (2 * px) / imgW - 1;
       const ndcY = 1 - (2 * py) / imgH;
       const xn = (ndcX + P[8]) / P[0];
@@ -1471,31 +1587,196 @@ export class ARApplication {
       return;
     }
 
-    const pos = new THREE.Vector3().setFromMatrixPosition(pose);
-    const last = station.qrSamples[station.qrSamples.length - 1];
+    // Show the guide on the very first detection (no "hold steady" wait).
+    // The next few detections are averaged in refineXrStation, which then
+    // places the real WebXR anchor at the averaged ("settled") pose.
+    this.applyAnchorMatrix(station.anchor, pose);
+    this.unsettled.add(station.origin.id);
+    this.refineSamples.set(station.origin.id, [pose]);
+    this.finalizeLock(station);
+  }
 
-    if (last) {
-      const lastPos = new THREE.Vector3().setFromMatrixPosition(last);
-      if (lastPos.distanceTo(pos) > this.qrStableToleranceM) {
-        station.qrSamples = []; // jumped: start over
+  /**
+   * Add a sample if it agrees with the first one (position AND rotation),
+   * otherwise start a new series with it. Comparing against the first sample
+   * (not the previous one) stops a slow slide from counting as "stable".
+   */
+  private addStableSample(samples: THREE.Matrix4[], pose: THREE.Matrix4): THREE.Matrix4[] {
+    const first = samples[0];
+    if (first) {
+      const p0 = new THREE.Vector3();
+      const q0 = new THREE.Quaternion();
+      const p1 = new THREE.Vector3();
+      const q1 = new THREE.Quaternion();
+      const s = new THREE.Vector3();
+      first.decompose(p0, q0, s);
+      pose.decompose(p1, q1, s);
+      if (
+        p0.distanceTo(p1) > this.qrStableToleranceM ||
+        q0.angleTo(q1) > this.qrStableToleranceRad
+      ) {
+        return [pose];
       }
     }
-    station.qrSamples.push(pose);
+    samples.push(pose);
+    return samples;
+  }
 
-    this.setStatus(
-      "Found " +
-        station.origin.name +
-        "… hold steady (" +
-        station.qrSamples.length +
-        "/" +
-        this.qrStableSamples +
-        ")",
+  /** Mean position + incrementally averaged rotation, unit scale. */
+  private averagePoses(poses: THREE.Matrix4[]): THREE.Matrix4 {
+    const sum = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    const qi = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    poses.forEach((m, i) => {
+      m.decompose(p, qi, s);
+      sum.add(p);
+      if (i === 0) q.copy(qi);
+      else q.slerp(qi, 1 / (i + 1));
+    });
+    return new THREE.Matrix4().compose(
+      sum.divideScalar(Math.max(1, poses.length)),
+      q,
+      new THREE.Vector3(1, 1, 1),
     );
+  }
 
-    if (station.qrSamples.length < this.qrStableSamples) return;
+  /**
+   * XR: a locked code was seen again. Collect a few agreeing measurements
+   * (only from close by, where they are accurate). If their average disagrees
+   * with where the guide stands now, the world map has drifted: move the
+   * station back onto the code and re-anchor it there.
+   */
+  private refineXrStation(station: Station, pose: THREE.Matrix4): void {
+    const id = station.origin.id;
+    const settling = this.unsettled.has(id);
+    const pos = new THREE.Vector3().setFromMatrixPosition(pose);
+    this.camera.getWorldPosition(this.tmpCamWorld);
+    if (!settling && pos.distanceTo(this.tmpCamWorld) > this.refineMaxDistM) {
+      this.refineSamples.delete(id);
+      return;
+    }
 
-    this.applyAnchorMatrix(station.anchor, pose);
-    this.finalizeLock(station);
+    const samples = this.addStableSample(this.refineSamples.get(id) ?? [], pose);
+    if (samples.length < this.qrStableSamples) {
+      this.refineSamples.set(id, samples);
+      return;
+    }
+    this.refineSamples.delete(id);
+
+    const avg = this.averagePoses(samples);
+    const avgPos = new THREE.Vector3();
+    const avgQuat = new THREE.Quaternion();
+    avg.decompose(avgPos, avgQuat, new THREE.Vector3());
+
+    // The anchor group is a direct child of the scene: local = world
+    if (settling) {
+      // First settle after the instant lock: always anchor at the average
+      this.unsettled.delete(id);
+    } else {
+      const moved = station.anchor.position.distanceTo(avgPos);
+      const turned = station.anchor.quaternion.angleTo(avgQuat);
+      if (moved < this.refineMoveM && turned < this.refineRotRad) return; // still on the code
+    }
+
+    this.applyAnchorMatrix(station.anchor, avg);
+    this.requestXrAnchor(station, avg);
+  }
+
+  // ---------------------------------------------------------------------------
+  // WebXR anchors
+  // ---------------------------------------------------------------------------
+
+  /** Queue an anchor at this pose; it is created in the next XR frame callback. */
+  private requestXrAnchor(station: Station, pose: THREE.Matrix4): void {
+    if (this.mode !== "xr") return;
+    this.pendingXrAnchors.set(station.origin.id, pose.clone());
+  }
+
+  /**
+   * Every XR frame:
+   *  1. create queued anchors (only possible inside the frame callback);
+   *  2. copy each anchor's CURRENT pose onto its station. ARCore moves anchors
+   *     when it refines its map (loop closure, relocalization), so the guide
+   *     moves with the real world instead of staying at stale coordinates.
+   * Without the "anchors" feature this does nothing and the fixed lock pose
+   * (plus refineXrStation) is used.
+   */
+  private updateXrAnchors(frame: XRFrame): void {
+    const refSpace = this.renderer.xr.getReferenceSpace();
+    if (!refSpace) return;
+    const api = frame as unknown as XRFrameAnchorsApi;
+
+    if (this.pendingXrAnchors.size > 0) {
+      if (typeof api.createAnchor === "function") {
+        for (const [id, m] of this.pendingXrAnchors) {
+          const gen = (this.xrAnchorGen.get(id) ?? 0) + 1;
+          this.xrAnchorGen.set(id, gen);
+
+          const p = new THREE.Vector3();
+          const q = new THREE.Quaternion();
+          m.decompose(p, q, new THREE.Vector3());
+          const transform = new XRRigidTransform(
+            { x: p.x, y: p.y, z: p.z },
+            { x: q.x, y: q.y, z: q.z, w: q.w },
+          );
+
+          let promise: Promise<XRAnchorLike> | undefined;
+          try {
+            promise = api.createAnchor.call(frame, transform, refSpace);
+          } catch (e) {
+            console.warn("createAnchor failed; using the fixed pose", e);
+          }
+          promise
+            ?.then((anchor) => {
+              // Replaced or reset in the meantime: throw this one away
+              if (this.xrAnchorGen.get(id) !== gen || !this.renderer.xr.isPresenting) {
+                anchor.delete();
+                return;
+              }
+              this.xrAnchors.get(id)?.delete();
+              this.xrAnchors.set(id, anchor);
+            })
+            .catch((e) => console.warn("Could not create XR anchor; using the fixed pose", e));
+        }
+      }
+      this.pendingXrAnchors.clear();
+    }
+
+    for (const [id, anchor] of this.xrAnchors) {
+      const station = this.stations.get(id);
+      if (!station) continue;
+
+      // An anchor the system stopped tracking for good: keep the last pose
+      if (api.trackedAnchors && !api.trackedAnchors.has(anchor)) {
+        this.xrAnchors.delete(id);
+        continue;
+      }
+
+      const pose = frame.getPose(anchor.anchorSpace, refSpace);
+      if (!pose) continue; // briefly not tracked: keep the last pose
+      this.tmpAnchorMatrix.fromArray(pose.transform.matrix);
+      this.applyAnchorMatrix(station.anchor, this.tmpAnchorMatrix);
+    }
+  }
+
+  /** Drop all anchors (session ended / reset). Late promises are discarded via the generation. */
+  private clearXrAnchors(): void {
+    this.xrAnchors.forEach((a) => {
+      try {
+        a.delete();
+      } catch {
+        /* already invalid with the old session */
+      }
+    });
+    this.xrAnchors.clear();
+    this.pendingXrAnchors.clear();
+    this.refineSamples.clear();
+    this.unsettled.clear();
+    this.stations.forEach((_s, id) =>
+      this.xrAnchorGen.set(id, (this.xrAnchorGen.get(id) ?? 0) + 1),
+    );
   }
 
   /**
@@ -1512,38 +1793,72 @@ export class ARApplication {
     const scale = new THREE.Vector3();
     pose.decompose(pos, quat, scale);
 
+    const now = performance.now();
     let state = this.videoPoses.get(id);
-    if (!state || !station.locked) {
-      state = { pos: pos.clone(), quat: quat.clone(), jump: null, jumpCount: 0 };
+    // First sighting, or back after the code was gone: snap, don't glide in
+    if (!state || !station.locked || now - state.seenMs > this.markerLostMs) {
+      state = {
+        pos: pos.clone(),
+        quat: quat.clone(),
+        targetPos: pos.clone(),
+        targetQuat: quat.clone(),
+        jump: null,
+        jumpCount: 0,
+        seenMs: now,
+      };
       this.videoPoses.set(id, state);
-    } else {
-      const bigJump =
-        state.pos.distanceTo(pos) > this.videoJumpM || state.quat.angleTo(quat) > this.videoJumpRad;
-
-      if (bigJump) {
-        // Count consistent detections at the new spot before accepting it
-        if (state.jump && state.jump.distanceTo(pos) < this.qrStableToleranceM) {
-          state.jumpCount++;
-        } else {
-          state.jump = pos.clone();
-          state.jumpCount = 1;
-        }
-        if (state.jumpCount < this.videoJumpConfirm) return false;
-        state.pos.copy(pos); // confirmed: the code really moved
-        state.quat.copy(quat);
-      } else {
-        state.pos.lerp(pos, this.videoPoseSmoothing);
-        state.quat.slerp(quat, this.videoPoseSmoothing);
-      }
-      state.jump = null;
-      state.jumpCount = 0;
+      this.writeVideoAnchor(station, state);
+      return true;
     }
 
+    // Misdetections show up as depth or tilt errors; plain sideways motion is
+    // real (the visitor turned the phone) and is accepted immediately.
+    const oldDist = state.targetPos.length();
+    const depthJump = Math.abs(pos.length() - oldDist);
+    const bigJump =
+      depthJump > Math.max(this.videoJumpDepthM, oldDist * this.videoJumpDepthFrac) ||
+      state.targetQuat.angleTo(quat) > this.videoJumpRad;
+
+    if (bigJump) {
+      // Count consistent detections at the new spot before accepting it
+      if (state.jump && state.jump.distanceTo(pos) < this.qrStableToleranceM * 2) {
+        state.jumpCount++;
+      } else {
+        state.jump = pos.clone();
+        state.jumpCount = 1;
+      }
+      if (state.jumpCount < this.videoJumpConfirm) return false;
+    }
+    state.jump = null;
+    state.jumpCount = 0;
+    state.targetPos.copy(pos);
+    state.targetQuat.copy(quat);
+    state.seenMs = now;
+    return true;
+  }
+
+  /**
+   * Video mode, every frame: ease each displayed anchor toward its latest
+   * measurement. Time-based (not per detection), so the guide follows the code
+   * smoothly between the ~10 Hz detections instead of lagging behind it.
+   */
+  private updateVideoAnchors(frameMs: number): void {
+    if (this.videoPoses.size === 0) return;
+    const k = 1 - Math.exp(-frameMs / this.videoPoseTauMs);
+    this.videoPoses.forEach((state, id) => {
+      const station = this.stations.get(id);
+      if (!station) return;
+      state.pos.lerp(state.targetPos, k);
+      state.quat.slerp(state.targetQuat, k);
+      this.writeVideoAnchor(station, state);
+    });
+  }
+
+  private writeVideoAnchor(station: Station, state: VideoPoseState): void {
     station.anchor.position.copy(state.pos);
     station.anchor.quaternion.copy(state.quat);
     station.anchor.scale.set(1, 1, 1);
     station.anchor.updateMatrixWorld(true);
-    return true;
   }
 
   /** Copy a world-space pose matrix into a group's position/rotation/scale. */
