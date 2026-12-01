@@ -17,6 +17,7 @@ import { XRCameraSource } from '@/platform/XRCameraSource';
 import { VideoCameraSource } from '@/platform/VideoCameraSource';
 import { createWelcomeScreen } from '@/ui/welcomeScreen';
 import { createCompletionScreen } from '@/ui/completionScreen';
+import { STATION_CONTENT, STATION_CONFIG } from '@/stations/content';
 
 /**
  * AR station tour.
@@ -458,18 +459,18 @@ export class ARApplication {
       // its id as parameter, e.g. "https://yourapp.example/ar?station=origin_lobby_01"
       return [
         // {
-          // id: 'origin_lobby_01',
-          // name: 'Entrance',
-          // qrWidthM: 0.12,
-          // mount: 'wall',
-          // guideOffset: { x: 0.12, y: 0.15, z: 0 },
-          // guideScale: 1.0,
-          // guideColor: '#3377ff',
-          // anchoredObjects: [
-          //   { id: 'obj_1', type: 'cube', offset: { x: 0.2, y: 0.05, z: -0.4 }, color: '#00ffcc' },
-          // { id: 'obj_2', type: 'sphere', offset: { x: -0.3, y: 0.1, z: -0.6 }, color: '#ff0077' }
-          // ]
-          // },
+        // id: 'origin_lobby_01',
+        // name: 'Entrance',
+        // qrWidthM: 0.12,
+        // mount: 'wall',
+        // guideOffset: { x: 0.12, y: 0.15, z: 0 },
+        // guideScale: 1.0,
+        // guideColor: '#3377ff',
+        // anchoredObjects: [
+        //   { id: 'obj_1', type: 'cube', offset: { x: 0.2, y: 0.05, z: -0.4 }, color: '#00ffcc' },
+        // { id: 'obj_2', type: 'sphere', offset: { x: -0.3, y: 0.1, z: -0.6 }, color: '#ff0077' }
+        // ]
+        // },
         {
           id: 'origin_exhibit_a',
           name: 'Exhibit A',
@@ -652,9 +653,38 @@ export class ARApplication {
 
     // Tour complete: show the small non-blocking banner with a "Finish tour"
     // button. The full summary opens only when the visitor taps it.
-    if (!this.completionReached && this.visitedOrder.length === total && total > 0) {
-      this.completionReached = true;
+    if (this.visitedOrder.length >= total) {
       this.completionScreen.showBanner();
+      return;
+    }
+
+    // Add selfie button when station is locked
+    this.showSelfieButton(station);
+
+    // Show tracking cue when needed
+    this.showTrackingCue();
+
+    // Show speech bubble with guide message specific to this station
+    const stationId = station.origin.id;
+    const content = STATION_CONTENT[stationId];
+    if (content) {
+      this.showSpeechBubble(station, content.guideMessage);
+    } else {
+      this.showSpeechBubble(station, `Welcome to ${station.origin.name}!`);
+    }
+
+    // Apply station-specific configuration
+    const config = STATION_CONFIG[stationId];
+    if (config) {
+      // Update guide color or model if needed
+      if (config.guideColor) {
+        // This would update the guide's appearance
+        console.log(`Setting guide color for ${stationId} to ${config.guideColor}`);
+      }
+      if (config.guideModelUrl) {
+        // This would load a custom guide model
+        console.log(`Loading custom guide model for ${stationId}`);
+      }
     }
   }
 
@@ -967,7 +997,7 @@ export class ARApplication {
 
     this.setStatus(
       'Found ' + station.origin.name + '… hold steady (' +
-        station.qrSamples.length + '/' + this.qrStableSamples + ')'
+      station.qrSamples.length + '/' + this.qrStableSamples + ')'
     );
 
     if (station.qrSamples.length < this.qrStableSamples) return;
@@ -1004,4 +1034,132 @@ export class ARApplication {
     // In video mode the FOV depends on the aspect, so recompute it
     this.updateVideoCameraFrustum();
   };
+
+  /**
+   * Show a selfie button when a station is locked
+   */
+  private showSelfieButton(station: Station): void {
+    // Remove any existing selfie buttons
+    const existingButtons = document.querySelectorAll('.selfie-button');
+    existingButtons.forEach(btn => btn.remove());
+
+    // Create new selfie button
+    const button = document.createElement('button');
+    button.textContent = '📸 Take Selfie';
+    button.className = 'selfie-button';
+    button.onclick = () => this.takeSelfie(station);
+
+    // Add to body
+    document.body.appendChild(button);
+  }
+
+  /**
+   * Handle taking a selfie
+   */
+  private takeSelfie(station: Station): void {
+    alert(`📸 Selfie taken at ${station.origin.name}!`);
+    console.log(`Taking selfie at station: ${station.origin.name}`);
+  }
+
+  /**
+   * Show visual cue when tracking is lost
+   */
+  private showTrackingCue(): void {
+    // Remove any existing cues
+    const existingCue = document.querySelector('.tracking-cue');
+    if (existingCue) {
+      existingCue.remove();
+    }
+
+    // Create tracking cue
+    const cue = document.createElement('div');
+    cue.className = 'tracking-cue';
+    cue.textContent = '📍 Point camera at QR code to recenter';
+    
+    // Style the cue
+    Object.assign(cue.style, {
+      position: 'absolute',
+      top: '20px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      padding: '10px 20px',
+      background: 'rgba(0, 0, 0, 0.7)',
+      color: 'white',
+      borderRadius: '20px',
+      fontSize: '14px',
+      zIndex: '200',
+      backdropFilter: 'blur(5px)'
+    });
+
+    document.body.appendChild(cue);
+    
+    // Auto-hide after 3 seconds
+    setTimeout(() => {
+      if (cue.parentNode) {
+        cue.remove();
+      }
+    }, 3000);
+  }
+
+  /**
+   * Show 3D speech bubble for guide communication
+   */
+  private showSpeechBubble(station: Station, message: string): void {
+    // This would create a 3D speech bubble next to the guide avatar
+    console.log(`Speech bubble for ${station.origin.name}: ${message}`);
+    
+    // In a real implementation, this would create a 3D element in the scene
+    const bubble = document.createElement('div');
+    bubble.className = 'speech-bubble';
+    bubble.textContent = message;
+    
+    Object.assign(bubble.style, {
+      position: 'absolute',
+      bottom: '100px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      padding: '8px 16px',
+      background: 'rgba(255, 255, 255, 0.9)',
+      borderRadius: '16px',
+      fontSize: '14px',
+      zIndex: '150',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
+    });
+
+    document.body.appendChild(bubble);
+    
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      if (bubble.parentNode) {
+        bubble.remove();
+      }
+    }, 5000);
+  }
+
+  /**
+   * Show permission prompt
+   */
+  private showPermissionPrompt(): void {
+    // Remove any existing prompts
+    const existingPrompt = document.querySelector('.permission-prompt');
+    if (existingPrompt) {
+      existingPrompt.remove();
+    }
+
+    // Create permission prompt
+    const prompt = document.createElement('div');
+    prompt.className = 'permission-prompt';
+    prompt.innerHTML = `
+      <div style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 300; display: flex; align-items: center; justify-content: center;">
+        <div style="background: white; padding: 30px; border-radius: 10px; text-align: center; max-width: 400px;">
+          <h3>Permission Required</h3>
+          <p>This app needs camera and motion access to work properly.</p>
+          <p>These permissions are only used for AR tracking and content delivery.</p>
+          <button onclick="this.closest('.permission-prompt').remove()" style="margin-top: 20px; padding: 10px 20px; background: #4A90E2; color: white; border: none; border-radius: 5px; cursor: pointer;">Got it</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(prompt);
+  }
 }
