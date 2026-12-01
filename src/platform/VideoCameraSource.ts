@@ -1,4 +1,4 @@
-import type { CameraFrame, CameraSource } from '@/types';
+import type { CameraFrame, CameraSource } from "@/types";
 
 /**
  * iPhone / fallback path: no WebXR on iOS Safari, so we use getUserMedia and
@@ -30,13 +30,13 @@ export class VideoCameraSource implements CameraSource {
   constructor(longSideFovDeg = 67) {
     this.longSideFovRad = (longSideFovDeg * Math.PI) / 180;
 
-    this.video = document.createElement('video');
+    this.video = document.createElement("video");
     this.video.playsInline = true;
     this.video.muted = true;
     this.video.autoplay = true;
 
-    this.canvas = document.createElement('canvas');
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
+    this.canvas = document.createElement("canvas");
+    this.ctx = this.canvas.getContext("2d", { willReadFrequently: true })!;
 
     // 4x4 identity (column-major)
     const I = this.identity;
@@ -47,15 +47,15 @@ export class VideoCameraSource implements CameraSource {
     if (this.stream) return; // already running
 
     this.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment' },
-      audio: false
+      video: { facingMode: "environment" },
+      audio: false,
     });
     this.video.srcObject = this.stream;
     await this.video.play();
 
     // Full-screen camera feed behind the transparent WebGL canvas
     this.video.style.cssText =
-      'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;';
+      "position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;";
     document.body.appendChild(this.video);
   }
 
@@ -123,7 +123,7 @@ export class VideoCameraSource implements CameraSource {
       height: h,
       // Shared, read-only in practice: only rewritten when the frame size changes
       projection: this.projection,
-      view: this.identity
+      view: this.identity,
     };
   }
 

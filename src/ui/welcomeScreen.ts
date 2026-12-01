@@ -1,10 +1,11 @@
-import type { WelcomeScreen } from '@/types';
+import type { WelcomeScreen } from "@/types";
 
-const BLUE = '#1f5fbf';
-const ORANGE = '#e06a00';
-const RED = '#d62f2f';
+const BLUE = "#1f5fbf";
+const ORANGE = "#e06a00";
+const RED = "#d62f2f";
 
-const STYLE_ID = 'welcome-screen-styles';
+const STYLE_ID = "welcome-screen-styles";
+const START_LABEL = "Rundgang starten";
 
 const CSS = `
 .ws-root{
@@ -38,18 +39,25 @@ const CSS = `
 }
 .ws-card h1{margin:0 0 12px;font-size:24px;line-height:1.25;color:${BLUE}}
 .ws-card p{margin:0 0 14px;color:#3d4655}
-.ws-card p:last-of-type{margin-bottom:22px}
 
+.ws-logo{
+  display:block;width:auto;height:auto;
+  max-width:200px;max-height:72px;margin:0 auto 18px;
+}
+.ws-logo[hidden]{display:none}
+
+/* So funktioniert's: einfache nummerierte Liste */
+.ws-steps{margin:4px 0 16px;padding:0 0 0 22px;text-align:left;color:#3d4655}
+.ws-steps li{padding-left:4px;margin-bottom:6px}
+.ws-steps li::marker{color:${BLUE};font-weight:700}
+
+.ws-privacy{font-size:13px;color:#6b7482}
 .ws-note{
   padding:10px 12px;text-align:left;font-size:14px;
-  background:#fdecec;color:#8f1d1d;border-left:3px solid ${RED};border-radius:4px;
+  background:#eef4fd;color:#1d3f75;border-left:3px solid ${BLUE};border-radius:4px;
 }
-.ws-slot{display:flex;justify-content:center}
-
-.ws-foot{
-  flex:none;padding:12px 16px max(12px,env(safe-area-inset-bottom));
-  text-align:center;font-size:13px;color:#6b7482;
-}
+.ws-note[hidden]{display:none}
+.ws-slot{display:flex;justify-content:center;margin-top:8px}
 
 /* !important, weil three.js' ARButton seine Position asynchron per Inline-Style setzt */
 .ws-start{
@@ -63,16 +71,11 @@ const CSS = `
   cursor:pointer;pointer-events:auto !important;
 }
 .ws-start:active{background:#194d99 !important}
-
-.ws-logo{
-  display:block;width:auto;height:auto;
-  max-width:200px;max-height:72px;margin:0 auto 18px;
-}
 `;
 
 function injectStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
+  const style = document.createElement("style");
   style.id = STYLE_ID;
   style.textContent = CSS;
   document.head.appendChild(style);
@@ -81,7 +84,7 @@ function injectStyles(): void {
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
-  text?: string
+  text?: string,
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -90,99 +93,116 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
- * Willkommensscreen vor der Session (Vollbild-App-Screen): erklärt das AR-Erlebnis
- * mit einer einzelnen Katze und enthält den Start-Button (ARButton, WebXR auf Android).
+ * Willkommensscreen vor dem Rundgang (Vollbild-App-Screen): stellt Guide Nathan
+ * vor, erklärt kurz die Bedienung und enthält den Start-Button
+ * (ARButton bei WebXR auf Android, sonst ein eigener Button für den Kameramodus).
  */
 export function createWelcomeScreen(
-  options: { title?: string; logoUrl?: string } = {}
+  options: { title?: string; logoUrl?: string; guideName?: string } = {},
 ): WelcomeScreen {
   injectStyles();
 
   const {
-      title = 'Entdecke die AR-Katze',
-      logoUrl = '/htl_logo.png'
-    } = options;
-
-  const root = el('div', 'ws-root');
+    title = "Entdecke die HTL Rennweg",
+    logoUrl = "/htl_logo.png",
+    guideName = "Nathan",
+  } = options;
 
   // App-Leiste mit dreifarbigem Streifen
-  const stripe = el('div', 'ws-stripe');
-  stripe.append(el('i'), el('i'), el('i'));
-
-  const logo = el('img', 'ws-logo');
-  logo.src = logoUrl;
-  logo.alt = 'Logo der HTL Rennweg';
-  logo.onerror = () => { logo.hidden = true; };
+  const bar = el("div", "ws-bar", "HTL Rennweg");
+  const stripe = el("div", "ws-stripe");
+  stripe.append(el("i"), el("i"), el("i"));
 
   // Karte
-  const main = el('main', 'ws-main');
-  const card = el('section', 'ws-card');
-  card.setAttribute('aria-labelledby', 'ws-title');
+  const logo = el("img", "ws-logo");
+  logo.src = logoUrl;
+  logo.alt = "Logo der HTL Rennweg";
+  logo.onerror = () => {
+    logo.hidden = true;
+  };
 
-  const h1 = el('h1', undefined, title);
-  h1.id = 'ws-title';
+  const h1 = el("h1", undefined, title);
+  h1.id = "ws-title";
 
   const intro = el(
-    'p',
+    "p",
     undefined,
-    'Ein AR-Erlebnis direkt im Browser, ohne Installation. Die Handykamera zeigt ' +
-      'die Umgebung, und eine virtuelle Katze erscheint vor dir.'
+    `Ein AR-Rundgang direkt im Browser, ohne Installation. An jeder Station wartet ` +
+      `${guideName} auf dich und erklärt dir, was es dort zu sehen gibt.`,
   );
 
-  const howTo = el(
-    'p',
-    undefined,
-    'Tippe auf den Start-Button und erlaube den Kamerazugriff. Richte die Kamera ' +
-      'auf den QR-Code, bis die Katze erscheint. Geh um sie herum, ' +
-      'sie schaut dich dabei immer an.'
+  const steps = el("ol", "ws-steps");
+  for (const text of [
+    "Richte die Kamera auf den QR-Code einer Station.",
+    `Lies, was ${guideName} erzählt. Tippen bringt dich weiter.`,
+    "Mit dem Pfeil-Button unten geht's zur nächsten Station.",
+  ]) {
+    steps.appendChild(el("li", undefined, text));
+  }
+
+  const privacy = el(
+    "p",
+    "ws-privacy",
+    "Die Kamera wird nur für den Rundgang verwendet. Es wird nichts hochgeladen, " +
+      "deine Fotos bleiben auf deinem Handy.",
   );
 
+  // Kein WebXR: der Rundgang läuft trotzdem im Kameramodus, nur ohne Raum-Tracking
   const unsupported = el(
-    'p',
-    'ws-note',
-    'Dieses Gerät unterstützt kein AR. Bitte verwende ein Android-Gerät mit Chrome.'
+    "p",
+    "ws-note",
+    `Dein Handy unterstützt kein WebXR. Der Rundgang funktioniert trotzdem, ` +
+      `${guideName} ist aber nur zu sehen, solange der QR-Code im Bild ist.`,
   );
   unsupported.hidden = true;
 
-  const xr = (navigator as Navigator & {
-    xr?: { isSessionSupported(mode: string): Promise<boolean> };
-  }).xr;
-  if (!xr) {
-    unsupported.hidden = false;
+  const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
+  if (xr) {
+    xr.isSessionSupported("immersive-ar")
+      .then((ok) => {
+        unsupported.hidden = ok;
+      })
+      .catch(() => {
+        unsupported.hidden = false;
+      });
   } else {
-    xr.isSessionSupported('immersive-ar')
-      .then((ok) => { unsupported.hidden = ok; })
-      .catch(() => { unsupported.hidden = false; });
+    unsupported.hidden = false;
   }
 
-  // Permission prompt for camera and motion sensors
-  const permissionPrompt = el(
-    'div',
-    undefined,
-    'This app needs access to your camera and motion sensors to provide an immersive experience.\n' +
-    'Your privacy is important to us. We only use these permissions for the AR experience.'
-  );
-  permissionPrompt.id = 'permission-prompt';
-  permissionPrompt.style.display = 'none'; // Hidden by default
-  permissionPrompt.style.cssText = `\n    background: rgba(0, 0, 0, 0.8);\n    color: white;\n    z-index: 200;\n    text-align: center;\n    padding: 20px;\n    border-radius: 16px;\n    max-width: 400px;\n    margin: 20px auto;\n    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);\n  `;
-
   // Leerer Slot; der Aufrufer hängt hier den Start-Button ein
-  const startSlot = el('div', 'ws-slot');
+  const startSlot = el("div", "ws-slot");
 
-  card.append(logo, h1, intro, howTo, unsupported, permissionPrompt, startSlot);
+  const card = el("section", "ws-card");
+  card.setAttribute("aria-labelledby", "ws-title");
+  card.append(logo, h1, intro, steps, privacy, unsupported, startSlot);
+
+  const main = el("main", "ws-main");
   main.appendChild(card);
-  
+
+  const root = el("div", "ws-root");
+  root.append(bar, stripe, main);
+  document.body.appendChild(root);
+
   return {
     element: root,
     show() {
-      root.style.display = 'flex';
+      root.style.display = "flex";
     },
     hide() {
-      root.style.display = 'none';
+      root.style.display = "none";
     },
     mountStartButton(button: HTMLElement) {
-      button.classList.add('ws-start');
+      button.classList.add("ws-start");
+      button.textContent = START_LABEL;
+
+      // three.js' ARButton schreibt asynchron "START AR" in den Button.
+      // Unser Label bleibt, Meldungen wie "AR NOT SUPPORTED" kommen trotzdem durch.
+      new MutationObserver(() => {
+        const t = (button.textContent ?? "").trim().toUpperCase();
+        if (t === "START AR" || t === "STOP AR") button.textContent = START_LABEL;
+      }).observe(button, { childList: true, characterData: true, subtree: true });
+
       startSlot.appendChild(button);
-    }
+    },
   };
 }

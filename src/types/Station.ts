@@ -1,5 +1,5 @@
-import type * as THREE from 'three';
-import type { ServerOrigin } from './ServerOrigin';
+import type * as THREE from "three";
+import type { ServerOrigin } from "./ServerOrigin";
 
 /** Runtime state of one station: server data plus its scene objects. */
 export interface Station {

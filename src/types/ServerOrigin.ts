@@ -1,4 +1,4 @@
-import type { ServerSpatialObject } from './ServerSpatialObject';
+import type { ServerSpatialObject } from "./ServerSpatialObject";
 
 export interface Vec3 {
   x: number;
@@ -15,7 +15,7 @@ export interface ServerOrigin {
   /** Physical side length of the printed QR code, in meters */
   qrWidthM: number;
   /** 'wall': objects are tilted upright against the wall. 'flat': they lie on the code's surface. */
-  mount: 'wall' | 'flat';
+  mount: "wall" | "flat";
   /** Guide position relative to the QR code, in meters */
   guideOffset: Vec3;
   /** Uniform guide scale (default 1) */

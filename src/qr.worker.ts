@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-import jsQR from 'jsqr';
-import type { QrWorkerRequest, QrWorkerResponse } from '@/types';
+import jsQR from "jsqr";
+import type { QrWorkerRequest, QrWorkerResponse } from "@/types";
 
 /**
  * QR decode worker.
@@ -18,12 +18,12 @@ self.onmessage = (event: MessageEvent<QrWorkerRequest>) => {
 
   // Full-size canvas holding the transferred pixels
   const srcCanvas = new OffscreenCanvas(width, height);
-  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
+  const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true })!;
   srcCtx.putImageData(new ImageData(pixels, width, height), 0, 0);
 
   // Downscaled working canvas, flipped vertically for bottom-up GL textures
   const workCanvas = new OffscreenCanvas(w, h);
-  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true })!;
+  const workCtx = workCanvas.getContext("2d", { willReadFrequently: true })!;
 
   workCtx.save();
   if (flipY) {
@@ -34,7 +34,7 @@ self.onmessage = (event: MessageEvent<QrWorkerRequest>) => {
   workCtx.restore();
 
   const imageData = workCtx.getImageData(0, 0, w, h);
-  const code = jsQR(imageData.data, w, h, { inversionAttempts: 'dontInvert' });
+  const code = jsQR(imageData.data, w, h, { inversionAttempts: "dontInvert" });
 
   const response: QrWorkerResponse = code
     ? {
@@ -42,7 +42,7 @@ self.onmessage = (event: MessageEvent<QrWorkerRequest>) => {
         data: code.data,
         location: code.location,
         processedWidth: w,
-        processedHeight: h
+        processedHeight: h,
       }
     : { found: false, processedWidth: w, processedHeight: h };
 

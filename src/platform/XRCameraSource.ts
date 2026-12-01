@@ -1,5 +1,18 @@
-import type * as THREE from 'three';
-import type { CameraFrame, CameraSource } from '@/types';
+import type * as THREE from "three";
+import type { CameraFrame, CameraSource } from "@/types";
+
+/**
+ * Raw camera access ("camera-access" feature, Chrome on Android).
+ * Not part of @types/webxr yet, so the few members used here are declared locally.
+ */
+interface XRCamera {
+  readonly width: number;
+  readonly height: number;
+}
+type XRViewWithCamera = XRView & { readonly camera?: XRCamera };
+type XRCameraBinding = XRWebGLBinding & {
+  getCameraImage(camera: XRCamera): WebGLTexture | null;
+};
 
 /**
  * Android path: reads the WebXR camera image via XRWebGLBinding.getCameraImage
@@ -11,7 +24,7 @@ import type { CameraFrame, CameraSource } from '@/types';
  */
 export class XRCameraSource implements CameraSource {
   private renderer: THREE.WebGLRenderer;
-  private binding: any = null;                 // XRWebGLBinding
+  private binding: XRCameraBinding | null = null;
   private camFbo: WebGLFramebuffer | null = null;
 
   private currentFrame: XRFrame | null = null;
@@ -21,8 +34,8 @@ export class XRCameraSource implements CameraSource {
     this.renderer = renderer;
   }
 
-  setBinding(binding: any): void {
-    this.binding = binding;
+  setBinding(binding: XRWebGLBinding): void {
+    this.binding = binding as XRCameraBinding;
   }
 
   /** Drop the binding (session ended) and free the readback framebuffer. */
@@ -51,15 +64,15 @@ export class XRCameraSource implements CameraSource {
     if (!this.binding || !this.currentFrame || !this.currentRefSpace) return null;
 
     const viewerPose = this.currentFrame.getViewerPose(this.currentRefSpace);
-    const view: any = viewerPose?.views[0];
+    const view = viewerPose?.views[0] as XRViewWithCamera | undefined;
     const cam = view?.camera; // only present when camera-access was granted
-    if (!cam) return null;
+    if (!view || !cam || typeof this.binding.getCameraImage !== "function") return null;
 
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const width: number = cam.width;
-    const height: number = cam.height;
+    const width = cam.width;
+    const height = cam.height;
 
-    const texture: WebGLTexture | null = this.binding.getCameraImage(cam);
+    const texture = this.binding.getCameraImage(cam);
     if (!texture) return null;
 
     if (!this.camFbo) this.camFbo = gl.createFramebuffer();
@@ -67,7 +80,7 @@ export class XRCameraSource implements CameraSource {
 
     // Attach the camera texture to our own framebuffer and read it back,
     // then restore the binding so three.js is unaffected.
-    const previousFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const previousFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     let ok = false;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.camFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
@@ -89,7 +102,7 @@ export class XRCameraSource implements CameraSource {
       height,
       // Copies: XRView data must not outlive the frame callback
       projection: new Float32Array(view.projectionMatrix),
-      view: new Float32Array(view.transform.matrix)
+      view: new Float32Array(view.transform.matrix),
     };
   }
 

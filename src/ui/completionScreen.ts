@@ -1,21 +1,45 @@
-import type { CompletionScreen } from '@/types';
+import type { CompletionScreen } from "@/types";
 
-const BLUE = '#1f5fbf';
-const ORANGE = '#e06a00';
-const RED = '#d62f2f';
+const BLUE = "#1f5fbf";
+const ORANGE = "#e06a00";
+const RED = "#d62f2f";
 
-const STYLE_ID = 'completion-screen-styles';
+const STYLE_ID = "completion-screen-styles";
+
+/**
+ * Ende des Rundgangs:
+ *  - ein kleines Band über dem Kamerabild, sobald alle Stationen gefunden sind;
+ *  - eine Vollbild-Zusammenfassung im Stil des Willkommensscreens mit den
+ *    besuchten Stationen.
+ *
+ * Die Zusammenfassung hängt an document.body (nicht am AR-Overlay), weil sie
+ * erst nach dem Ende der AR-Session angezeigt wird.
+ */
+export interface TourCompletionScreen extends CompletionScreen {
+  /** Besuchte Stationen (in Reihenfolge) und Anzahl aller Stationen. */
+  setVisited(names: string[], total: number): void;
+}
+
+export interface CompletionScreenOptions {
+  logoUrl?: string;
+  guideName?: string;
+  /** "Rundgang beenden" getippt. Standard: Zusammenfassung sofort zeigen. */
+  onFinish?: () => void;
+  /** "Fertig" in der Zusammenfassung getippt (Zusammenfassung ist schon ausgeblendet). */
+  onClose?: () => void;
+}
 
 const CSS = `
-/* Hinweisband über dem Kamerabild: nur der Button reagiert auf Taps */
+/* Band über dem Kamerabild, über der unteren Button-Reihe; nur der Button reagiert auf Taps */
 .cs-banner{
-  display:none;position:fixed;top:64px;left:0;right:0;z-index:14;
+  display:none;position:fixed;left:0;right:0;z-index:14;
+  bottom:calc(max(24px,env(safe-area-inset-bottom)) + 84px);
   text-align:center;pointer-events:none;padding:0 16px;
 }
 .cs-pill{
   display:inline-flex;align-items:center;gap:12px;
   padding:8px 8px 8px 18px;border-radius:999px;
-  background:#fff;color:#1a1f29;
+  background:#fff;color:#1a1f29;white-space:nowrap;
   border-bottom:3px solid ${ORANGE};
   box-shadow:0 2px 12px rgba(20,40,80,.3);
   font:600 15px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -29,19 +53,14 @@ const CSS = `
 
 /* Vollbild-Zusammenfassung */
 .cs-root{
-  display:none;position:fixed;inset:0;z-index:16;flex-direction:column;
+  display:none;position:fixed;inset:0;z-index:60;flex-direction:column;
   background:#f2f5fa;color:#1a1f29;overflow-y:auto;
   font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 }
 .cs-bar{
-  flex:none;position:relative;background:${BLUE};color:#fff;
-  padding:max(14px,env(safe-area-inset-top)) 52px 14px;
+  flex:none;background:${BLUE};color:#fff;
+  padding:max(14px,env(safe-area-inset-top)) 20px 14px;
   text-align:center;font-weight:700;font-size:17px;letter-spacing:.02em;
-}
-.cs-close{
-  position:absolute;right:10px;bottom:6px;width:40px;height:40px;
-  border:none;background:transparent;color:#fff;
-  font:22px system-ui,sans-serif;cursor:pointer;pointer-events:auto;
 }
 .cs-stripe{flex:none;height:5px;display:flex}
 .cs-stripe i{flex:1}
@@ -59,23 +78,28 @@ const CSS = `
   display:block;width:auto;height:auto;
   max-width:200px;max-height:64px;margin:0 auto 16px;
 }
-.cs-badge{margin:0 auto 12px;line-height:0;width:110px;height:110px;filter:drop-shadow(0 6px 12px rgba(31,95,191,0.25));}
+.cs-logo[hidden]{display:none}
 .cs-card h2{margin:0 0 10px;font-size:24px;line-height:1.25;color:${BLUE}}
 .cs-card p{margin:0 0 14px;color:#3d4655}
-.cs-card p:last-child{margin-bottom:0;color:${BLUE};font-weight:600}
+
+.cs-list{margin:4px 0 18px;padding:0 0 0 22px;text-align:left;color:#1a1f29;font-weight:600}
+.cs-list li{padding-left:4px;margin-bottom:6px}
+.cs-list li::marker{color:${BLUE};font-weight:700}
+
+.cs-thanks{color:${BLUE} !important;font-weight:600}
 
 .cs-done{
   margin:8px 0 0;width:100%;max-width:320px;padding:16px 24px;
   border:none;border-radius:12px;background:${BLUE};color:#fff;
   font:700 17px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  cursor:pointer;pointer-events:auto;
+  cursor:pointer;
 }
 .cs-done:active{background:#194d99}
 `;
 
 function injectStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
+  const style = document.createElement("style");
   style.id = STYLE_ID;
   style.textContent = CSS;
   document.head.appendChild(style);
@@ -84,7 +108,7 @@ function injectStyles(): void {
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
-  text?: string
+  text?: string,
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -92,114 +116,106 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** Modernisiertes, detailreiches Abzeichen-SVG mit glänzender Medaille und Stern. */
-function badgeSvg(): string {
-  return (
-    '<svg width="110" height="110" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-    // Äußerer feiner Glanzring
-    `<circle cx="60" cy="60" r="56" fill="none" stroke="${ORANGE}" stroke-width="2" opacity="0.4"/>` +
-    // Haupt-Medaille mit Farbverlauf-Effekt durch Mehrfachschichten
-    `<circle cx="60" cy="60" r="50" fill="${ORANGE}"/>` +
-    `<circle cx="60" cy="60" r="44" fill="#ff8c26"/>` +
-    `<circle cx="60" cy="60" r="38" fill="#ffffff" opacity="0.15"/>` +
-    // Innerer weißer Kreis als Basis für das Emblem
-    `<circle cx="60" cy="60" r="32" fill="#ffffff"/>` +
-    // Glänzender Stern im Zentrum
-    `<polygon points="60,38 65.5,50 78.5,52 69,61 71.5,74 60,67.5 48.5,74 51,61 41.5,52 54.5,50" fill="${BLUE}"/>` +
-    // Kleinerer Highlight-Stern
-    `<polygon points="60,43 63.5,51 72,52.2 65.8,58.3 67.3,66.8 60,62.8 52.7,66.8 54.2,58.3 48,52.2 56.5,51" fill="${RED}" opacity="0.85"/>` +
-    '</svg>'
-  );
-}
-
 export function createCompletionScreen(
-  options: { logoUrl?: string } = {}
-): CompletionScreen {
+  options: CompletionScreenOptions = {},
+): TourCompletionScreen {
   injectStyles();
 
-  const { logoUrl = '/htl_logo.png' } = options;
+  const { logoUrl = "/htl_logo.png", guideName = "Nathan" } = options;
+
+  let visited: string[] = [];
+  let total = 0;
 
   // ---------------------------------------------------------------------------
-  // Hinweisband
+  // Hinweisband (im AR-Overlay)
   // ---------------------------------------------------------------------------
-  const banner = el('div', 'cs-banner');
-  const pill = el('div', 'cs-pill');
-  const finishBtn = el('button', 'cs-finish', 'Erlebnis beenden');
-  finishBtn.type = 'button';
-  finishBtn.addEventListener('beforexrselect', (e) => e.preventDefault());
-  pill.append(el('span', undefined, 'Katze entdeckt!'), finishBtn);
+  const banner = el("div", "cs-banner");
+  const pill = el("div", "cs-pill");
+  const finishBtn = el("button", "cs-finish", "Rundgang beenden");
+  finishBtn.type = "button";
+  finishBtn.addEventListener("beforexrselect", (e) => e.preventDefault());
+  pill.append(el("span", undefined, "Alle gefunden!"), finishBtn);
   banner.appendChild(pill);
 
   // ---------------------------------------------------------------------------
-  // Zusammenfassung (Vollbild)
+  // Zusammenfassung (Vollbild, in document.body)
   // ---------------------------------------------------------------------------
-  const summary = el('div', 'cs-root');
-  summary.setAttribute('role', 'dialog');
-  summary.setAttribute('aria-labelledby', 'cs-title');
+  const summary = el("div", "cs-root");
+  summary.setAttribute("role", "dialog");
+  summary.setAttribute("aria-labelledby", "cs-title");
 
-  const bar = el('header', 'cs-bar', 'HTL Rennweg');
-  const closeBtn = el('button', 'cs-close', '✕');
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Schließen');
-  closeBtn.addEventListener('beforexrselect', (e) => e.preventDefault());
-  bar.appendChild(closeBtn);
+  const bar = el("header", "cs-bar", "HTL Rennweg");
+  const stripe = el("div", "cs-stripe");
+  stripe.append(el("i"), el("i"), el("i"));
 
-  const stripe = el('div', 'cs-stripe');
-  stripe.append(el('i'), el('i'), el('i'));
+  const main = el("main", "cs-main");
+  const card = el("section", "cs-card");
 
-  const main = el('main', 'cs-main');
-  const card = el('section', 'cs-card');
-
-  const logo = el('img', 'cs-logo');
+  const logo = el("img", "cs-logo");
   logo.src = logoUrl;
-  logo.alt = 'Logo der HTL Rennweg';
-  logo.onerror = () => { logo.hidden = true; };
-
-  const badge = el('div', 'cs-badge');
-  badge.innerHTML = badgeSvg();
-
-  const heading = el('h2', undefined, 'Großartig!');
-  heading.id = 'cs-title';
-
-  const sub = el(
-    'p',
-    undefined,
-    'Du hast die virtuelle Katze erfolgreich in deiner Umgebung platziert und dir dein Abzeichen verdient.'
-  );
-
-  const thanks = el('p', undefined, 'Danke für deinen Besuch an der HTL Rennweg!');
-
-  const doneBtn = el('button', 'cs-done', 'Schließen');
-  doneBtn.type = 'button';
-  doneBtn.addEventListener('beforexrselect', (e) => e.preventDefault());
-
-  card.append(logo, badge, heading, sub, thanks, doneBtn);
-  main.appendChild(card);
-  summary.append(bar, stripe, main);
-
-  const host = el('div');
-  host.append(banner, summary);
-
-  const api: CompletionScreen = {
-    element: host,
-    showBanner() {
-      banner.style.display = 'block';
-    },
-    showSummary() {
-      summary.style.display = 'flex';
-    },
-    hideSummary() {
-      summary.style.display = 'none';
-    },
-    hideAll() {
-      banner.style.display = 'none';
-      summary.style.display = 'none';
-    }
+  logo.alt = "Logo der HTL Rennweg";
+  logo.onerror = () => {
+    logo.hidden = true;
   };
 
-  finishBtn.addEventListener('click', () => api.showSummary());
-  closeBtn.addEventListener('click', () => api.hideSummary());
-  doneBtn.addEventListener('click', () => api.hideSummary());
+  const heading = el("h2", undefined, "Rundgang geschafft!");
+  heading.id = "cs-title";
+  const sub = el("p");
+  const list = el("ol", "cs-list");
+  const thanks = el("p", "cs-thanks", "Danke für deinen Besuch an der HTL Rennweg!");
+
+  const doneBtn = el("button", "cs-done", "Fertig");
+  doneBtn.type = "button";
+
+  card.append(logo, heading, sub, list, thanks, doneBtn);
+  main.appendChild(card);
+  summary.append(bar, stripe, main);
+  document.body.appendChild(summary);
+
+  const renderSummary = () => {
+    sub.textContent =
+      visited.length >= total
+        ? `Du hast alle ${total} Stationen mit ${guideName} besucht:`
+        : `Du hast ${visited.length} von ${total} Stationen mit ${guideName} besucht:`;
+    list.innerHTML = "";
+    for (const name of visited) list.appendChild(el("li", undefined, name));
+  };
+
+  // Der Host enthält nur das Band; die Zusammenfassung hängt an document.body
+  const host = el("div");
+  host.append(banner);
+
+  const api: TourCompletionScreen = {
+    element: host,
+    showBanner() {
+      banner.style.display = "block";
+    },
+    showSummary() {
+      renderSummary();
+      summary.style.display = "flex";
+      summary.scrollTop = 0;
+    },
+    hideSummary() {
+      summary.style.display = "none";
+    },
+    hideAll() {
+      banner.style.display = "none";
+      summary.style.display = "none";
+    },
+    setVisited(names: string[], count: number) {
+      visited = names.slice();
+      total = count;
+    },
+  };
+
+  finishBtn.addEventListener("click", () => {
+    if (options.onFinish) options.onFinish();
+    else api.showSummary();
+  });
+  doneBtn.addEventListener("click", () => {
+    api.hideAll();
+    options.onClose?.();
+  });
 
   return api;
 }
